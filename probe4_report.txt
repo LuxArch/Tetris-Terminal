@@ -1,0 +1,37 @@
+child: pid=28588 argv=['probe4_child.py']
+child: GetStdHandle out=0x16C in=0x170 err=0x174
+child: sys.stdout=<_io.TextIOWrapper name='<stdout>' mode='w' encoding='utf-8'> isatty=True
+child: SetConsoleTitleW -> 1
+child: FindWindowW -> 4262076; GetConsoleWindow -> 4262076
+child: CreateFileW(CONOUT$) -> 0x1C0 err=0 (invalid=0xFFFFFFFFFFFFFFFF)
+child: csbi ok=1 via handle 0x1C0: buffer=120x9001 viewport=120x30 cursor=(0,0) maxwin=120x66
+child: GetCurrentConsoleFont ok=1 nFont=0 dwFontSize=8x16
+child: pre-strip rect=993x519 client=960x480 framebounds=215,208 979x512 hr=0x00000000 dpi=96
+child: post-strip style=0x14200000 rect=993x519 client=976x519 framebounds gap L=0 T=0 R=0 B=0
+child: req 500x400 -> rect 500x400 client 483x400 viewport 60x25 buffer 60x9001 csb_ok=1
+child: req 300x250 -> rect 300x250 client 283x250 viewport 35x15 buffer 35x9001 csb_ok=1
+child: req 700x300 -> rect 700x300 client 683x300 viewport 85x18 buffer 85x9001 csb_ok=1
+child: req 600x480 -> rect 600x480 client 583x480 viewport 72x30 buffer 72x9001 csb_ok=1
+child: SetBufferSize(10,10) -> 0 err=87
+child: SetBufferSize(150,150) -> 0 err=87
+child: now buffer=72x9001 viewport=72x30
+child: SetConsoleWindowInfo(full) -> 0 err=87
+child: WriteConsoleW -> 1 written=53 err=87
+child: min-size scan (req w -> actual w, then h):
+  w=400 -> 400
+  w=200 -> 200
+  w=100 -> 100
+  w=60 -> 60
+  w=40 -> 40
+  w=24 -> 24
+  w=16 -> 16
+  w=10 -> 10
+  h=300 -> 300
+  h=200 -> 200
+  h=100 -> 100
+  h=60 -> 60
+  h=40 -> 40
+  h=24 -> 24
+  h=16 -> 16
+  h=10 -> 10
+child: done, idling

@@ -1,0 +1,15 @@
+CHILD_PID=11360
+child: SetConsoleTitleW -> 1
+child: hwnd=724450
+child: CONOUT$ handle=0x1e4
+child: style after strip=0x14200000
+CELL=8x16
+child: GetCurrentConsoleFontEx ok=1 cell=8x16 face='Consolas'
+DWM_GAP=0,0,0,0
+child: frame-bounds gap L=0 T=0 R=0 B=0
+MIN_WINDOW=4x4
+child: smallest accepted square window = 4x4
+child: target 20x14 -> rect=177x224 client=177x224 viewport=20x14
+EXACT=1
+READY
+child: idle (window stays open); master drives movement

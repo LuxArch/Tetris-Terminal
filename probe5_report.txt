@@ -1,0 +1,23 @@
+child: pid=25740
+child: SetConsoleTitleW -> 1
+child: h_std=0x164 h_con=0x1B8
+child: start buffer=120x9001 viewport=120x30
+  [std] SetBufferSize(120,30) -> ret=0 err=6 | now buffer=0x0 rect=993x519 client=976x519 gutter=17
+  [std] SetBufferSize(120,35) -> ret=0 err=6 | now buffer=0x0 rect=993x519 client=976x519 gutter=17
+  [std] SetBufferSize(130,30) -> ret=0 err=6 | now buffer=0x0 rect=993x519 client=976x519 gutter=17
+  [std] SetBufferSize(120,30) -> ret=0 err=6 | now buffer=0x0 rect=993x519 client=976x519 gutter=17
+  [std] SetBufferSize(120,40) -> ret=0 err=6 | now buffer=0x0 rect=993x519 client=976x519 gutter=17
+  [con] SetBufferSize(120,30) -> ret=0 err=87 | now buffer=120x9001 rect=993x519 client=976x519 gutter=17
+  [con] SetBufferSize(120,35) -> ret=0 err=87 | now buffer=120x9001 rect=993x519 client=976x519 gutter=17
+  [con] SetBufferSize(130,30) -> ret=0 err=87 | now buffer=120x9001 rect=993x519 client=976x519 gutter=17
+  [con] SetBufferSize(120,30) -> ret=0 err=87 | now buffer=120x9001 rect=993x519 client=976x519 gutter=17
+  [con] SetBufferSize(120,40) -> ret=0 err=87 | now buffer=120x9001 rect=993x519 client=976x519 gutter=17
+child: attempting no-scrollbar: buffer=(120,30)
+  SetBufferSize(120,30) -> ret=0 err=87 | buffer=120x9001 gutter=17
+child: sizing window to 30*8=240 x 12*16=192 (plus gutter if any)
+  extra=0: rect=240x192 viewport=27x12 client=223x192
+  extra=17: rect=257x192 viewport=30x12 client=240x192
+child: current font nFont=0 size=8x16
+child: SetCurrentConsoleFontEx(Consolas,16x24) -> ret=1 err=87
+child: font now nFont=0 size=16x24
+child: done

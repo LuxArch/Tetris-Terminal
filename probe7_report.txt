@@ -1,0 +1,13 @@
+child: pid=22816
+child: SetConsoleTitleW -> 1
+child: target grid 30x12 -> window 240x192
+child: Recipe A (size -> hide)
+  [A sized, scrollbar default] rect=240x192 client=223x192 gutter=17 viewport=27x12
+  [A hidden] rect=240x192 client=240x192 gutter=0 viewport=27x12
+  [A re-sized] rect=240x192 client=240x192 gutter=0 viewport=27x12
+  [A re-hidden] rect=240x192 client=240x192 gutter=0 viewport=27x12
+child: Recipe B (hide -> size)
+  [B hidden+sized] rect=240x192 client=240x192 gutter=0 viewport=27x12
+child: Recipe C (stability - move window, re-check)
+  [C moved] rect=240x192 client=240x192 gutter=0 viewport=27x12
+child: done

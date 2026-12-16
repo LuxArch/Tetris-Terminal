@@ -1,0 +1,26 @@
+CHILD_PID=7444
+SetConsoleTitleW -> 1
+hwnd=9046748
+CELL_READ ok=1 cell=8x16
+BLOCK=16x16 (2 cols x 1 row)
+window rect=113x128 client=113x128 viewport=12x8
+text_w=96 margin=17
+[clip-strip] GetWindowRgn_ret=2 box=(0,0)-(96,128) size=96x128
+[clip-strip]   PtInRegion(48, 64) -> True
+[clip-strip]   PtInRegion(108, 64) -> False
+[clip-L] GetWindowRgn_ret=3 box=(0,0)-(32,48) size=32x48
+[clip-L]   PtInRegion(8, 8) -> True
+[clip-L]   PtInRegion(8, 24) -> True
+[clip-L]   PtInRegion(8, 40) -> True
+[clip-L]   PtInRegion(24, 40) -> True
+[clip-L]   PtInRegion(24, 8) -> False
+L_bbox_expect=32x48
+moved: (150,150) -> (250,210)
+[after-move+repaint] GetWindowRgn_ret=3 box=(0,0)-(32,48) size=32x48
+[after-move+repaint]   PtInRegion(8, 8) -> True
+[after-move+repaint]   PtInRegion(8, 24) -> True
+[after-move+repaint]   PtInRegion(8, 40) -> True
+[after-move+repaint]   PtInRegion(24, 40) -> True
+[after-move+repaint]   PtInRegion(24, 8) -> False
+READY
+child idle; window shows the clipped L. master may move it.

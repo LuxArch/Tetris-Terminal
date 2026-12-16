@@ -1,0 +1,13 @@
+child: pid=26228
+child: SetConsoleTitleW -> 1
+  [baseline] rect=257x192 client=240x192 gutter=17 viewport=30x12
+child: Method 1 - ShowScrollBar(SB_VERT, FALSE)
+  [ShowScrollBar ret=1] rect=257x192 client=257x192 gutter=0 viewport=30x12
+child: Method 2 - strip WS_VSCROLL/WS_HSCROLL + FRAMECHANGED
+  [strip-scroll-style] rect=257x192 client=257x192 gutter=0 viewport=30x12
+  [strip+ShowScrollBar ret=1] rect=257x192 client=257x192 gutter=0 viewport=30x12
+child: Method 3 - mode con cols/lines via cmd
+  mode rc=4294967295 out=b'The screen cannot be set to the number of lines and columns specified.\r\n' err=b''
+  [after-mode] rect=257x192 client=257x192 gutter=0 viewport=30x12
+  [after-mode+resize] rect=257x192 client=257x192 gutter=0 viewport=30x12
+child: done
