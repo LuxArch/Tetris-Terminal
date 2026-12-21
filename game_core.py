@@ -6,7 +6,9 @@ or a tetromino letter ('I','O','T','S','Z','J','L').
 Design notes:
 - Rotation uses simple wall-kick offsets, not full SRS. Good enough for
   steps 1-3; upgrade later if you want guideline rotation.
-- Pieces spawn fully inside the visible board (top row); no hidden buffer.
+- Pieces spawn fully ABOVE the visible board (virtual rows, y < 0); side
+  walls still apply there, the board only collides for y >= 0. Top-out
+  happens when a piece LOCKS with cells above the board.
 - Gravity is driven by the caller: gravity_delay() returns seconds per cell.
 - Rendering only ever sees a Snapshot (immutable-ish dataclass).
 """
@@ -16,7 +18,10 @@ import random
 from dataclasses import dataclass
 
 BOARD_W = 10
-BOARD_H = 20
+BOARD_H = 20        # DEFAULT board height; the board can grow/shrink
+QUEUE_LEN = 3       # preview queue (rendered as real piece windows)
+FOLLOW_GAP = 6      # rows between the active piece and the queue head
+SPACING = 5         # rows between consecutive queue pieces
 
 # Cells as (x, y) inside a per-shape bounding box, y down.
 SHAPES = {
@@ -57,10 +62,11 @@ class Piece:
 @dataclass(frozen=True)
 class Snapshot:
     """Everything a renderer needs. No Win32, no logic."""
-    board: list            # BOARD_H rows of BOARD_W, None or letter
+    board: list            # len(board) rows of BOARD_W, None or letter
     piece_cells: tuple     # absolute (x, y) of the active piece
     piece_kind: str | None
-    next_kind: str
+    next_kinds: tuple      # QUEUE_LEN upcoming kinds (queue[0] = next active)
+    hold_kind: str | None
     score: int
     lines: int
     level: int
@@ -68,17 +74,28 @@ class Snapshot:
 
 
 class Game:
-    def __init__(self, seed=None):
+    def __init__(self, seed=None, spawn_above=2, rows=BOARD_H):
         self.rng = random.Random(seed)
-        self.board = [[None] * BOARD_W for _ in range(BOARD_H)]
+        self.board = [[None] * BOARD_W for _ in range(rows)]
         self.score = 0
         self.lines = 0
         self.level = 1
         self.game_over = False
+        self.hold_kind = None
+        self.hold_used = False
+        # Virtual rows above the board: the piece's TOPMOST cell spawns at
+        # y = -spawn_above. The master sets this from the monitor work area
+        # so pieces spawn at the top of the screen and fall onto the board.
+        self.spawn_above = int(spawn_above)
         self._bag = []
-        self.next_kind = self._draw()
+        self.queue = [self._draw() for _ in range(QUEUE_LEN)]
         self.piece = None
         self._spawn()
+        # Queue pieces are a continuous procession trailing the active piece:
+        # each has a fractional row position qrows[i] (float; negative = above
+        # the board). The head starts FOLLOW_GAP above the spawn position.
+        base = self.piece.y if self.piece is not None else -self.spawn_above
+        self.qrows = [base - FOLLOW_GAP - SPACING * i for i in range(QUEUE_LEN)]
 
     # ---- internals ----------------------------------------------------
     def _draw(self):
@@ -89,16 +106,23 @@ class Game:
         return self._bag.pop()
 
     def _spawn(self):
-        kind = self.next_kind
-        self.next_kind = self._draw()
-        self.piece = Piece(kind, (BOARD_W - BOX[kind]) // 2, 0)
+        kind = self.queue.pop(0)
+        self.queue.append(self._draw())
+        self._make_piece(kind)
+        self.hold_used = False
         if not self._fits(self.piece.cells()):
             self.game_over = True
             self.piece = None
 
+    def _make_piece(self, kind):
+        """Spawn so the piece's TOPMOST cell sits at y = -spawn_above."""
+        min_y = min(y for _, y in SHAPES[kind])
+        self.piece = Piece(kind, (BOARD_W - BOX[kind]) // 2,
+                           -self.spawn_above - min_y)
+
     def _fits(self, cells):
         for x, y in cells:
-            if x < 0 or x >= BOARD_W or y >= BOARD_H:
+            if x < 0 or x >= BOARD_W or y >= len(self.board):
                 return False
             if y >= 0 and self.board[y][x] is not None:
                 return False
@@ -113,7 +137,7 @@ class Game:
 
     def _clear_lines(self):
         kept = [row for row in self.board if any(c is None for c in row)]
-        cleared = BOARD_H - len(kept)
+        cleared = len(self.board) - len(kept)
         if cleared:
             self.board = [[None] * BOARD_W for _ in range(cleared)] + kept
             self.lines += cleared
@@ -125,16 +149,91 @@ class Game:
         cells = self.piece.cells()
         self.piece = None
         topped_out = False
+        wrote = False
         for x, y in cells:
             if y < 0:
                 topped_out = True  # locked partially above the board
                 continue
             self.board[y][x] = kind
-        self._clear_lines()
+            wrote = True
+        if wrote:
+            self._clear_lines()
         if topped_out:
             self.game_over = True
         else:
-            self._spawn()
+            self._promote()
+
+    def _head_target(self):
+        """Target row for the head of the queue: FOLLOW_GAP above the active
+        piece, or the spawn row when there is no active piece."""
+        if self.piece is not None:
+            return self.piece.y - FOLLOW_GAP
+        kind = self.queue[0]
+        min_y = min(y for _, y in SHAPES[kind])
+        return -self.spawn_above - min_y
+
+    def advance_queue(self, dt, speed):
+        """Move every queue piece down toward its target. Never moves upward;
+        speed is rows/sec (the fast-fall rate) so the procession catches up
+        and then trails the active piece at its pace."""
+        if self.game_over or dt <= 0:
+            return
+        max_dy = max(0.0, speed) * dt
+        head_target = self._head_target()
+        for i in range(QUEUE_LEN):
+            target = head_target - SPACING * i
+            if target > self.qrows[i]:
+                self.qrows[i] = min(target, self.qrows[i] + max_dy)
+
+    def _promote(self):
+        """The head of the queue becomes the new active piece AT ITS CURRENT
+        row (rounded, spawn column). If that collides with locked cells the
+        piece is lifted to the first free row; if no free row exists within
+        the virtual rows above the board, the game is over. The remaining
+        pieces shift up in order and a new tail enters at the work-area top."""
+        kind = self.queue.pop(0)
+        self.queue.append(self._draw())
+        r = int(round(self.qrows[0]))
+        self.qrows = self.qrows[1:] + [-self.spawn_above]
+        x = (BOARD_W - BOX[kind]) // 2
+        piece = Piece(kind, x, r)
+        while r > -self.spawn_above and not self._fits(piece.cells()):
+            r -= 1
+            piece = Piece(kind, x, r)
+        if not self._fits(piece.cells()):
+            self.game_over = True
+            self.piece = None
+            return
+        self.piece = piece
+        self.hold_used = False
+
+    # ---- variable board height (terminal resize) ------------------------
+    # The board is anchored to the BOTTOM of the terminal. Growing adds empty
+    # rows at the top; shrinking removes the top rows (only when they hold no
+    # locked cells). Screen positions stay fixed, so locked cells and the
+    # active piece shift by k rows opposite to the resize. A piece above the
+    # board never blocks a shrink: after `piece.y -= k` it is still above it.
+    def grow(self, k):
+        if k <= 0:
+            return
+        self.board = [[None] * BOARD_W for _ in range(k)] + self.board
+        if self.piece is not None:
+            self.piece.y += k
+        self.qrows = [q + k for q in self.qrows]
+
+    def shrink(self, k):
+        """Returns False when the top k rows hold locked cells."""
+        if k <= 0:
+            return True
+        if k > len(self.board):
+            return False
+        if any(c is not None for row in self.board[:k] for c in row):
+            return False
+        del self.board[:k]
+        if self.piece is not None:
+            self.piece.y -= k
+        self.qrows = [q - k for q in self.qrows]
+        return True
 
     # ---- public API (what input handlers call) ------------------------
     def move(self, dx):
@@ -159,6 +258,24 @@ class Game:
                 return True
         self.piece.rot = old_rot
         return False
+
+    def hold(self):
+        """Swap the active piece with the hold slot. One swap per piece.
+        Returns False if hold is unavailable or already used this piece."""
+        if self.game_over or self.piece is None or self.hold_used:
+            return False
+        cur = self.piece.kind
+        if self.hold_kind is None:
+            self.hold_kind = cur
+            self._make_piece(self.queue.pop(0))
+            self.queue.append(self._draw())
+            self.qrows = self.qrows[1:] + [-self.spawn_above]
+        else:
+            old = self.hold_kind
+            self.hold_kind = cur
+            self._make_piece(old)
+        self.hold_used = True
+        return True
 
     def soft_drop(self):
         if self.game_over or self.piece is None:
@@ -196,7 +313,8 @@ class Game:
             board=[row[:] for row in self.board],
             piece_cells=tuple(self.piece.cells()) if self.piece else (),
             piece_kind=self.piece.kind if self.piece else None,
-            next_kind=self.next_kind,
+            next_kinds=tuple(self.queue),
+            hold_kind=self.hold_kind,
             score=self.score,
             lines=self.lines,
             level=self.level,
