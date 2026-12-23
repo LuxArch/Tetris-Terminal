@@ -106,6 +106,15 @@ def install():
     pw.PieceWindow.kill = lambda self, timeout=2.0: True
     pw.PieceWindow.hwnd = lambda self: FAKE_HWND + 1
 
+    # ---- mouse input + sound ----
+    import coninput
+    import sound
+    coninput.ConsoleInput.__init__ = lambda self: None
+    coninput.ConsoleInput.poll = lambda self: []
+    coninput.ConsoleInput.close = lambda self: None
+    sound.Sound.__init__ = lambda self: setattr(self, "ok", False)
+    sound.Sound.toggle_mute = lambda self: None
+
     # ---- time ----
     _time.perf_counter = _fake_perf
     _time.sleep = lambda s: None

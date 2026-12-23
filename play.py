@@ -25,7 +25,7 @@ def read_key():
     if b == b"\xe0":
         return ARROWS.get(msvcrt.getch())
     if b == b"\x1b":
-        return "esc"
+        return "p"
     return b.decode("latin-1", "replace").lower()
 
 
@@ -53,16 +53,20 @@ def main():
                 paused = not paused
             elif paused:
                 continue
-            elif k in ("left", "a"):
+            elif k in ("left",):
                 game.move(-1)
-            elif k in ("right", "d"):
+            elif k in ("right",):
                 game.move(1)
-            elif k in ("down", "s"):
+            elif k in ("down",):
                 game.soft_drop()
-            elif k in ("up", "w", "x"):
+            elif k in ("up", "x"):
                 game.rotate(True)
+            elif k == "z":
+                game.rotate(False)
             elif k == " ":
                 game.hard_drop()
+            elif k == "c":
+                game.hold()
 
         now = time.perf_counter()
         if not paused and not game.game_over and now - last_grav >= game.gravity_delay():

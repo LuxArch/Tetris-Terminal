@@ -1,4 +1,0 @@
-ROLE=ground
-CELL=8x16
-RECT=(120, 120, 297, 440)
-READY

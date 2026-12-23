@@ -79,6 +79,13 @@ def main():
     if not hw:
         raise RuntimeError(f"window {title!r} not found")
 
+    # FIRST step: hide ourselves BEFORE any sizing or styling. Whether the
+    # master's STARTF_USESHOWWINDOW/SW_HIDE launch flag was honored by
+    # conhost is reported via IsWindowVisible + START_VISIBLE in the report;
+    # if it was NOT honored, the window flashes until this line runs.
+    start_visible = bool(tw.u32.IsWindowVisible(hw))
+    tw.u32.ShowWindow(hw, tw.SW_HIDE)  # master positions before showing
+
     # Borderless + styles (verified strip_frame from step 2, plus the
     # requested topmost / click-through / tool / no-activate styles).
     style = tw.u32.GetWindowLongW(hw, tw.GWL_STYLE)
@@ -89,7 +96,7 @@ def main():
         | tw.WS_EX_TOOLWINDOW | tw.WS_EX_NOACTIVATE
     tw.u32.SetWindowLongW(hw, tw.GWL_EXSTYLE, ex)
     tw.u32.ShowScrollBar(hw, tw.SB_VERT, False)
-    tw.u32.ShowWindow(hw, tw.SW_HIDE)  # master positions before showing
+    # (the window is already hidden - handled as the first step above)
 
     cw, ch = cal.read_cell(int(h))
 
@@ -98,7 +105,8 @@ def main():
     # same); gating READY on state arrival deadlocks the handshake.
     l, t, r, b = tw.window_rect(hw)
     with open(report_path, "w", encoding="utf-8") as f:
-        f.write(f"CELL={cw}x{ch}\nRECT=({l},{t},{r},{b})\nWIN=-1x-1\nREADY\n")
+        f.write(f"CELL={cw}x{ch}\nRECT=({l},{t},{r},{b})\n"
+                f"START_VISIBLE={1 if start_visible else 0}\nWIN=-1x-1\nREADY\n")
 
     last_repaint_key = None
     last_size_key = None

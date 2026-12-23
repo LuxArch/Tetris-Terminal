@@ -1,0 +1,142 @@
+diff --git a/game.py b/game.py
+index 481a431..37f4224 100644
+--- a/game.py
++++ b/game.py
+@@ -411,7 +411,12 @@ def main():
+                 last_z = now
+                 reassert_all()
+ 
+-            if poll("quit"):
++            def pressed(action):
++                # keys are global: ignore them unless the terminal is focused
++                hit = poll(action)
++                return hit and fg == term_hwnd
++
++            if pressed("quit"):
+                 break
+ 
+             sig_now = gc.signature(term_hwnd, conout)
+@@ -425,13 +430,14 @@ def main():
+                 time.sleep(0.05)
+                 continue
+ 
+-            if poll("restart"):
++            if pressed("restart"):
+                 game = core.Game(spawn_above=spawn_above, rows=len(game.board))
+                 paused = False
+                 auto_paused = False
++                acc = 0.0
+                 setup_windows()
+ 
+-            if poll("pause"):
++            if pressed("pause"):
+                 paused = not paused
+ 
+             locked = False
+@@ -466,6 +472,7 @@ def main():
+                             break
+ 
+             if locked:
++                acc = 0.0  # the new piece starts with a fresh gravity timer
+                 lock_event()
+ 
+             if game.game_over:
+@@ -475,8 +482,9 @@ def main():
+             else:
+                 status = ""
+ 
+-            place_active()
+-            refresh_queue()
++            if not focus_lost:  # otherwise hidden windows get re-shown
++                place_active()
++                refresh_queue()
+             rend.draw(game.snapshot(), status, tw.console_view(conout)[1])
+ 
+             # hide the previous active window AFTER the locked cells are flushed
+diff --git a/game_core.py b/game_core.py
+index 3bf3e69..47a2249 100644
+--- a/game_core.py
++++ b/game_core.py
+@@ -274,6 +274,9 @@ class Game:
+             old = self.hold_kind
+             self.hold_kind = cur
+             self._make_piece(old)
++        if not self._fits(self.piece.cells()):
++            self.game_over = True
++            self.piece = None
+         self.hold_used = True
+         return True
+ 
+diff --git a/ground_render.py b/ground_render.py
+index 9393b4a..a36fd32 100644
+--- a/ground_render.py
++++ b/ground_render.py
+@@ -70,9 +70,10 @@ class GroundRenderer:
+ 
+     def _hud(self, out, snap, status, b1):
+         c = HUD_COL
++        for r in range(b1, b1 + 15):  # erase stale HOLD cells, digits, status
++            out.append(f"\x1b[{r};{c}H\x1b[0m\x1b[K")
+         out.append(f"\x1b[{b1};{c}H\x1b[1;37mHOLD\x1b[0m")
+         if snap.hold_kind:
+-            self._preview(out, snap.hold_kind, c, 2)
+             self._preview(out, snap.hold_kind, c, b1 + 1)
+         out.append(f"\x1b[{b1 + 5};{c}H\x1b[1;37mSCORE\x1b[0m")
+         out.append(f"\x1b[{b1 + 6};{c}H{snap.score}")
+diff --git a/groundcal.py b/groundcal.py
+index e86590b..0cedc23 100644
+--- a/groundcal.py
++++ b/groundcal.py
+@@ -33,7 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
+ CALIB_FILE = os.path.join(HERE, "ground_calib.json")
+ 
+ MIN_MATCH = 8    # pixels required to accept a marker
+-ROUND_TOL = 1.0  # snap cell size to an integer when within this many px
++ROUND_TOL = 0.1  # snap cell size to an integer when within this many px
+ 
+ 
+ def marker_layout(board_top, board_rows):
+diff --git a/play.py b/play.py
+index fb8f0ef..34154f5 100644
+--- a/play.py
++++ b/play.py
+@@ -63,6 +63,8 @@ def main():
+                 game.rotate(True)
+             elif k == " ":
+                 game.hard_drop()
++            elif k == "c":
++                game.hold()
+ 
+         now = time.perf_counter()
+         if not paused and not game.game_over and now - last_grav >= game.gravity_delay():
+diff --git a/text_renderer.py b/text_renderer.py
+index d7ec6b2..bffd8cb 100644
+--- a/text_renderer.py
++++ b/text_renderer.py
+@@ -50,7 +50,7 @@ class TextRenderer:
+ 
+     def _panel(self, snap, paused=False):
+         lines = ["NEXT", ""]
+-        cells = SHAPES[snap.next_kind]
++        cells = SHAPES[snap.next_kinds[0]]
+         xs = [x for x, _ in cells]
+         ys = [y for _, y in cells]
+         minx, miny = min(xs), min(ys)
+@@ -60,7 +60,7 @@ class TextRenderer:
+             row = "  "
+             for xx in range(w):
+                 filled = any(x - minx == xx and y - miny == yy for x, y in cells)
+-                row += (FG[snap.next_kind] + "\u2588\u2588" + RESET) if filled else "  "
++                row += (FG[snap.next_kinds[0]] + "\u2588\u2588" + RESET) if filled else "  "
+             lines.append(row)
+         lines += [
+             "",
+@@ -72,6 +72,8 @@ class TextRenderer:
+             "down  soft drop",
+             "up/x  rotate",
+             "space hard drop",
++            "c     hold",
++            f"HOLD  {snap.hold_kind or '-'}",
+             "p pause  q quit",
+         ]
+         if snap.game_over:

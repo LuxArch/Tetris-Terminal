@@ -32,8 +32,9 @@ import termwin as tw
 HERE = os.path.dirname(os.path.abspath(__file__))
 CALIB_FILE = os.path.join(HERE, "ground_calib.json")
 
+CALIB_VERSION = 2  # older caches can hold a wrong geometry
 MIN_MATCH = 8    # pixels required to accept a marker
-ROUND_TOL = 1.0  # snap cell size to an integer when within this many px
+ROUND_TOL = 0.1  # snap cell size to an integer when within this many px
 
 
 def marker_layout(board_top, board_rows):
@@ -86,8 +87,8 @@ def load_calib():
     try:
         with open(CALIB_FILE, encoding="utf-8") as f:
             d = json.load(f)
-        if "raw" not in d:
-            return None  # stale cache from the old single-block calibration
+        if d.pop("v", None) != CALIB_VERSION:
+            return None
         return Calib(**d)
     except (OSError, ValueError, TypeError):
         return None
@@ -95,7 +96,7 @@ def load_calib():
 
 def save_calib(c):
     with open(CALIB_FILE, "w", encoding="utf-8") as f:
-        json.dump(asdict(c), f)
+        json.dump(dict(asdict(c), v=CALIB_VERSION), f)
 
 
 def estimate_block(conout, cw, ch):
@@ -107,7 +108,7 @@ def estimate_block(conout, cw, ch):
     return None
 
 
-def _find_markers(pix, cw, ch, markers):
+def _find_markers(pix, base_pix, cw, ch, markers):
     """Locate each marker by scanning the WHOLE capture for its hue.
 
     No positional guesses (the old single-block estimate mis-sized the
@@ -127,7 +128,12 @@ def _find_markers(pix, cw, ch, markers):
                 else:
                     b, g, r = pix[o], pix[o + 1], pix[o + 2]
                 for k in kinds:
-                    if dominance(k, r, g, b):
+                    # count only pixels that the marker itself changed, so
+                    # tab icons and other static colors are ignored
+                    br, bg_, bb = base_pix[o + 2], base_pix[o + 1], base_pix[o]
+                    if swap:
+                        br, bb = bb, br
+                    if dominance(k, r, g, b) and not dominance(k, br, bg_, bb):
                         s = sums[k]
                         s[0] += x
                         s[1] += y
@@ -140,9 +146,12 @@ def _find_markers(pix, cw, ch, markers):
 
 
 def _sane(bw, bh, bw0, bh0):
+    # a block is 2x1 console cells, so it is close to square; the estimate
+    # includes padding and the tab bar, so it is only slightly too large
     return (bw > 3 and bh > 3
-            and 0.4 * bw0 <= bw <= 2.5 * bw0
-            and 0.4 * bh0 <= bh <= 2.5 * bh0)
+            and 0.75 * bw0 <= bw <= 1.15 * bw0
+            and 0.65 * bh0 <= bh <= 1.15 * bh0
+            and 0.7 <= bh / bw <= 1.4)
 
 
 def _round_cell(v):
@@ -178,14 +187,17 @@ def auto_calibrate(conout, term_hwnd, board_top, board_rows, draw_marker, log):
     sig = signature(term_hwnd, conout)
     markers = marker_layout(board_top, board_rows)
     for attempt in range(3):
-        draw_marker(markers)
+        tw.write_console(conout, "\x1b[0m\x1b[2J")
         time.sleep(0.30)
         try:
+            base_pix = tw.capture_screen(cx, cy, cw, ch)
+            draw_marker(markers)
+            time.sleep(0.30)
             pix = tw.capture_screen(cx, cy, cw, ch)
         except Exception as e:
             log(f"auto attempt {attempt + 1}: capture failed ({e})")
             continue
-        m = _find_markers(pix, cw, ch, markers)
+        m = _find_markers(pix, base_pix, cw, ch, markers)
         if m is None:
             log(f"auto attempt {attempt + 1}: markers not found")
             continue

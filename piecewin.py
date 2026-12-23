@@ -6,9 +6,9 @@ child owns rendering (color + region) from the shared state file.
 """
 from __future__ import annotations
 
+import ctypes
 import json
 import os
-import subprocess
 import sys
 import time
 
@@ -16,6 +16,7 @@ import termwin as tw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CREATE_NEW_CONSOLE = 0x00000010
+STARTF_USESHOWWINDOW = 0x00000001
 SWP_SHOWNOACTIVATE = 0x0040
 
 
@@ -37,7 +38,9 @@ class PieceWindow:
         self.title = title
         self.state_path = state_path
         self.report_path = report_path
-        self.proc = None
+        self.hproc = None
+        self.hthread = None
+        self.pid = None
         self.diag = []  # staged diagnostics, printed by the master
 
     def spawn(self, timeout=20.0):
@@ -46,23 +49,27 @@ class PieceWindow:
                 os.remove(p)
             except OSError:
                 pass
+        cmdline = " ".join([
+            "conhost.exe",
+            f'"{sys.executable}"',
+            f'"{os.path.join(HERE, "piece_child.py")}"',
+            f'"{self.state_path}"',
+            f'"{self.report_path}"',
+            f'"{self.title}"'])
+        t0 = time.perf_counter()
         try:
-            self.proc = subprocess.Popen(
-                ["conhost.exe", sys.executable,
-                 os.path.join(HERE, "piece_child.py"),
-                 self.state_path, self.report_path, self.title],
-                creationflags=CREATE_NEW_CONSOLE)
+            self._launch_hidden(cmdline)
         except OSError as e:
-            self.diag.append(f"[piece {self.title}] Popen failed: {e!r}")
+            self.diag.append(f"[piece {self.title}] CreateProcessW failed: {e!r}")
             return False
-        self.diag.append(f"[piece {self.title}] conhost launched pid={self.proc.pid}")
-        deadline = time.perf_counter() + timeout
+        self.diag.append(f"[piece {self.title}] conhost launched pid={self.pid} "
+                         f"in {time.perf_counter() - t0:.2f}s")
+        deadline = t0 + timeout
         saw_report = False
         while time.perf_counter() < deadline:
-            if self.proc.poll() is not None:
+            if self._exited():
                 self.diag.append(
-                    f"[piece {self.title}] child exited rc={self.proc.returncode} "
-                    f"before READY (report "
+                    f"[piece {self.title}] child exited before READY (report "
                     f"{'written, but no READY' if saw_report else 'never written'}); "
                     f"check piece_child_error.log")
                 return False
@@ -71,16 +78,55 @@ class PieceWindow:
                     txt = f.read()
                 saw_report = True
                 if "READY" in txt:
+                    if "START_VISIBLE=1" in txt:
+                        self.diag.append(
+                            f"[piece {self.title}] ready in "
+                            f"{time.perf_counter() - t0:.2f}s; conhost did NOT "
+                            f"honor SW_HIDE at launch (child hid itself)")
+                    else:
+                        self.diag.append(
+                            f"[piece {self.title}] ready in "
+                            f"{time.perf_counter() - t0:.2f}s; conhost honored "
+                            f"SW_HIDE (started hidden)")
                     return True
             except OSError:
                 pass
             time.sleep(0.05)
-        rc = self.proc.poll()
+        alive = not self._exited()
         self.diag.append(
             f"[piece {self.title}] timed out after {timeout}s; child "
-            f"{'still alive' if rc is None else f'exited rc={rc}'}; report "
+            f"{'still alive' if alive else 'exited'}; report "
             f"{'present, but no READY' if saw_report else 'never written'}")
         return False
+
+    def _launch_hidden(self, cmdline):
+        """CreateProcessW with STARTF_USESHOWWINDOW + wShowWindow=SW_HIDE.
+        Whether conhost honors it is decided by the child (START_VISIBLE in
+        the report); if not, the child hides itself as its first step."""
+        si = tw.STARTUPINFOW()
+        si.cb = ctypes.sizeof(tw.STARTUPINFOW)
+        si.dwFlags = STARTF_USESHOWWINDOW
+        si.wShowWindow = tw.SW_HIDE
+        pi = tw.PROCESS_INFORMATION()
+        buf = ctypes.create_unicode_buffer(cmdline)
+        if not tw.k32.CreateProcessW(None, buf, None, None, False,
+                                     CREATE_NEW_CONSOLE, None, None,
+                                     ctypes.byref(si), ctypes.byref(pi)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        self.hproc, self.hthread = pi.hProcess, pi.hThread
+        self.pid = pi.dwProcessId
+
+    def _exited(self):
+        if self.hproc is None:
+            return False
+        return tw.k32.WaitForSingleObject(self.hproc, 0) == 0  # WAIT_OBJECT_0
+
+    def _close_handles(self):
+        for h in (self.hproc, self.hthread):
+            if h:
+                tw.k32.CloseHandle(h)
+        self.hproc = None
+        self.hthread = None
 
     def hwnd(self):
         return tw.u32.FindWindowW(None, self.title)
@@ -118,15 +164,29 @@ class PieceWindow:
         if hw:
             tw.u32.ShowWindow(hw, tw.SW_HIDE)
 
+    def show(self):
+        """Show at the CURRENT position without moving it; reassert topmost.
+        Used around calibration captures: pool windows must not pollute the
+        marker capture, and must not be repositioned by the hook."""
+        hw = self.hwnd()
+        if not hw:
+            return False
+        tw.u32.ShowWindow(hw, tw.SW_SHOWNOACTIVATE)
+        flags = tw.SWP_NOMOVE | tw.SWP_NOSIZE | tw.SWP_NOACTIVATE
+        return bool(tw.u32.SetWindowPos(hw, tw.HWND_TOPMOST, 0, 0, 0, 0, flags))
+
     def kill(self, timeout=2.0):
         self.write_state(quit=True)
         deadline = time.perf_counter() + timeout
         while time.perf_counter() < deadline:
-            if self.proc is not None and self.proc.poll() is not None:
+            if self._exited():
+                self._close_handles()
                 return True
             time.sleep(0.05)
-        if self.proc is not None:
-            self.proc.terminate()
+        if self.hproc is not None:
+            tw.k32.TerminateProcess(self.hproc, 1)
+            time.sleep(0.05)
+        self._close_handles()
         return True
 
 

@@ -71,6 +71,7 @@ class Snapshot:
     lines: int
     level: int
     game_over: bool
+    ghost_cells: tuple = ()  # where the active piece would land
 
 
 class Game:
@@ -90,6 +91,7 @@ class Game:
         self._bag = []
         self.queue = [self._draw() for _ in range(QUEUE_LEN)]
         self.piece = None
+        self.aim = None  # (x, y, rot) chosen with the mouse
         self._spawn()
         # Queue pieces are a continuous procession trailing the active piece:
         # each has a fractional row position qrows[i] (float; negative = above
@@ -148,6 +150,7 @@ class Game:
         kind = self.piece.kind
         cells = self.piece.cells()
         self.piece = None
+        self.aim = None
         topped_out = False
         wrote = False
         for x, y in cells:
@@ -274,6 +277,9 @@ class Game:
             old = self.hold_kind
             self.hold_kind = cur
             self._make_piece(old)
+        if not self._fits(self.piece.cells()):
+            self.game_over = True
+            self.piece = None
         self.hold_used = True
         return True
 
@@ -308,6 +314,95 @@ class Game:
         """Seconds per cell of natural gravity at the current level."""
         return max(0.05, 0.8 * 0.88 ** (self.level - 1))
 
+    def ghost_cells(self):
+        """Cells the active piece would occupy after a hard drop."""
+        if self.piece is None:
+            return ()
+        if self.aim is not None:
+            return tuple(self._cells_at(*self.aim))
+        cells = self.piece.cells()
+        while True:
+            lower = [(x, y + 1) for x, y in cells]
+            if not self._fits(lower):
+                return tuple(cells)
+            cells = lower
+
+    # ---- mouse aiming --------------------------------------------------
+    def _cells_at(self, x, y, rot):
+        p = Piece(self.piece.kind, x, y)
+        p.rot = rot
+        return p.cells()
+
+    def _turned(self, state, step):
+        """State after rotating with the same wall kicks as rotate()."""
+        x, y, rot = state
+        rot = (rot + step) % 4
+        for kx, ky in KICKS:
+            if self._fits(self._cells_at(x + kx, y + ky, rot)):
+                return x + kx, y + ky, rot
+        return None
+
+    def reachable(self):
+        """Every (x, y, rot) the active piece can get to with legal moves."""
+        start = (self.piece.x, self.piece.y, self.piece.rot)
+        seen, todo = {start}, [start]
+        while todo:
+            x, y, rot = state = todo.pop()
+            found = [(nx, ny, rot) for nx, ny in ((x - 1, y), (x + 1, y), (x, y + 1))
+                     if self._fits(self._cells_at(nx, ny, rot))]
+            found += [t for t in (self._turned(state, 1), self._turned(state, -1))
+                      if t is not None and t[1] >= start[1] - 2]
+            for n in found:
+                if n not in seen:
+                    seen.add(n)
+                    todo.append(n)
+        return seen
+
+    def aim_at(self, col, row, rot=None):
+        """Aim at the resting place that best matches the pointed cell, tucks
+        and spins included. rot limits the choice to one rotation."""
+        self.aim = None
+        if self.game_over or self.piece is None:
+            return
+        states = self.reachable()
+        height = len(self.board)
+
+        def solid(x, y):
+            return (x < 0 or x >= BOARD_W or y >= height
+                    or (y >= 0 and self.board[y][x] is not None))
+
+        def rank(state):
+            cells = self._cells_at(*state)
+            dx = sum(x for x, _ in cells) / 4 - col
+            dy = sum(y for _, y in cells) / 4 - row
+            touching = sum(solid(x + a, y + b) for x, y in cells
+                           for a, b in ((1, 0), (-1, 0), (0, 1))
+                           if (x + a, y + b) not in cells)
+            if (col, row) in cells:
+                return (0, 0, 0, dx * dx + dy * dy - 0.5 * touching, state)
+            return (1, state[2] != self.piece.rot,
+                    all(x != col for x, _ in cells),
+                    16 * dx * dx + dy * dy, state)
+
+        resting = [s for s in states
+                   if (rot is None or s[2] == rot)
+                   and not self._fits(self._cells_at(s[0], s[1] + 1, s[2]))
+                   and all(y >= 0 for _, y in self._cells_at(*s))]
+        if not resting:
+            return
+        self.aim = min(resting, key=rank)
+        # turn and slide the falling piece toward the target when possible
+        x, _, r = self.aim
+        if (x, self.piece.y, r) in states:
+            self.piece.x, self.piece.rot = x, r
+
+    def drop_to_aim(self):
+        """Lock the piece in the aimed place."""
+        x, y, rot = self.aim
+        self.score += 2 * max(0, y - self.piece.y)
+        self.piece.x, self.piece.y, self.piece.rot = x, y, rot
+        self._lock()
+
     def snapshot(self):
         return Snapshot(
             board=[row[:] for row in self.board],
@@ -319,4 +414,5 @@ class Game:
             lines=self.lines,
             level=self.level,
             game_over=self.game_over,
+            ghost_cells=self.ghost_cells(),
         )

@@ -1,0 +1,15 @@
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Logs and calibration cache
+*.log
+ground_calib.json
+
+# Runtime piece-window state / reports
+piece_state*
+piece_report*
+
+# Demo / probe artifacts (keep demo_child.py / demo_master.py - they are source)
+demo_*.txt
+demo_state.json

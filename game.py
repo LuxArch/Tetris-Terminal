@@ -27,24 +27,28 @@ import ground_render as gr
 import groundcal as gc
 import piecewin as pw
 import game_core as core
+import coninput
+import sound
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG_FILE = os.path.join(HERE, "game_debug.log")
 FALL_SPEED = 25.0     # rows/sec: fast descent AND queue catch-up speed
-POOL_SIZE = 5         # 1 active + 3 queued + 1 spare
-QUEUE_SLOTS = 3
+POOL_SIZE = 2         # active piece + 1 spare (NEXT is drawn in the HUD)
 
-KEYS = {
-    "left":    (0x25, 0x41),
-    "right":   (0x27, 0x44),
-    "down":    (0x28, 0x53),
-    "rot":     (0x26, 0x57, 0x58),
-    "hard":    (0x20,),
-    "hold":    (0x43,),
-    "pause":   (0x50,),
+KEYS = {  # play.tetris.com layout, plus R/Q/M for the terminal version
+    "left":    (0x25,),
+    "right":   (0x27,),
+    "down":    (0x28,),
+    "cw":      (0x26, 0x58),        # Up, X
+    "ccw":     (0x5A,),             # Z
+    "hard":    (0x20,),             # Space
+    "hold":    (0x43, 0x10),        # C, Shift
+    "pause":   (0x1B, 0x50),        # Esc, P
+    "mute":    (0x4D,),
     "restart": (0x52,),
     "quit":    (0x51,),
 }
+DAS, ARR, SOFT_ARR = 0.167, 0.033, 0.05  # key auto-repeat (seconds)
 _last = {}
 
 
@@ -78,11 +82,18 @@ def log(msg):
 
 
 _RENDS = []
+_IO = []  # sound and mouse objects to close on exit
 _POOLS = []
 
 
 def cleanup_all():
     global _in_alt
+    for obj in _IO:
+        try:
+            obj.close()
+        except Exception:
+            pass
+    _IO.clear()
     for rend in _RENDS:
         try:
             rend.leave()
@@ -220,7 +231,6 @@ def main():
     game = core.Game(spawn_above=spawn_above, rows=board_rows)
     state_keys = {}
     active_win = None
-    queue_wins = [None] * QUEUE_SLOTS
     hide_later = None
     resize_blocked = False
     paused = False
@@ -232,16 +242,6 @@ def main():
     acc = 0.0
     prev_t = time.perf_counter()
     _frames = 0
-
-    def x_for_kind(kind):
-        cx, _ = tw.client_origin(term_hwnd)
-        return round(cx + calib.ox + ((core.BOARD_W - core.BOX[kind]) // 2) * calib.bw)
-
-    def q_row_screen(qy):
-        """Screen Y for a fractional queue row qy (same rounding as the
-        active piece: round(client_y + oy + qy * bh))."""
-        _, cy = tw.client_origin(term_hwnd)
-        return round(cy + calib.oy + qy * calib.bh)
 
     def place_active():
         p = game.piece
@@ -255,97 +255,29 @@ def main():
         active_win.place(round(cx + calib.ox + p.x * calib.bw),
                          round(cy + calib.oy + p.y * calib.bh), show=True)
 
-    def refresh_queue():
-        """Place every queue window at its fractional row. Queued pieces inside
-        terminal rows are VISUAL ONLY - no collision, never terminal cells."""
-        for i, w in enumerate(queue_wins):
-            if w is None:
-                continue
-            kind = game.queue[i]
-            key = (kind, 0, calib.bw, calib.bh)
-            if state_keys.get(w.title) != key:
-                w.write_state({"kind": kind, "rot": 0}, calib.bw, calib.bh)
-                state_keys[w.title] = key
-            w.place(x_for_kind(kind), q_row_screen(game.qrows[i]), show=True)
-
     def hide_all_windows():
-        """Focus lost: hide the active AND every queued window."""
         if active_win is not None:
             active_win.hide()
-        for w in queue_wins:
-            if w is not None:
-                w.hide()
-
-    def show_all_windows():
-        """Focus returned: show the active AND every queued window again."""
-        place_active()
-        refresh_queue()
 
     def reassert_all():
-        """Re-raise every visible piece window above the terminal (z-order
-        reassertion; conhost/terminal activation can demote topmost windows)."""
-        if focus_lost:
-            return
-        if active_win is not None:
+        """Re-raise the piece window above the terminal."""
+        if not focus_lost and active_win is not None:
             active_win.reassert_topmost()
-        for w in queue_wins:
-            if w is not None:
-                w.reassert_topmost()
 
     def lock_event():
-        """A piece just locked: the old window is hidden AFTER the locked cells
-        are drawn (end of frame); the queue HEAD becomes the active piece (it is
-        already at the right row - game_core promoted it at its current qrow),
-        and a new tail window is acquired from the pool."""
+        """The old window is hidden after the locked cells are drawn."""
         global _LOCKS
-        nonlocal active_win, queue_wins, hide_later
+        nonlocal active_win, hide_later
         hide_later = active_win
         _LOCKS += 1
         log(f"lock #{_LOCKS}")
-        if game.game_over:
-            active_win = None
-            return
-        if queue_wins[0] is not None:
-            active_win = queue_wins[0]
-        else:
-            active_win = pool.acquire()
-        tail = pool.acquire()
-        if tail is None:
-            log("queue: pool exhausted - tail window missing")
-        queue_wins = queue_wins[1:] + [tail]
+        active_win = None if game.game_over else pool.acquire()
 
     def setup_windows():
-        """(Re)acquire pool windows: 1 active + QUEUE_SLOTS queue windows."""
-        nonlocal active_win, queue_wins
+        nonlocal active_win
         pool.release_all()
         state_keys.clear()
         active_win = pool.acquire()
-        queue_wins = [pool.acquire() for _ in range(QUEUE_SLOTS)]
-        for i, w in enumerate(queue_wins):
-            if w is None:
-                continue
-            kind = game.queue[i]
-            w.write_state({"kind": kind, "rot": 0}, calib.bw, calib.bh)
-            state_keys[w.title] = (kind, 0, calib.bw, calib.bh)
-            w.place(x_for_kind(kind), q_row_screen(game.qrows[i]), show=True)
-
-    def do_hold():
-        nonlocal active_win, queue_wins, hide_later
-        had = game.hold_kind is not None
-        if not game.hold():
-            return
-        if had:
-            return  # swap: active window keeps running, kind changes in place_active
-        # hold was empty: old active goes to the HOLD panel; the queue head
-        # becomes active (game_core promoted it at the spawn row). Its window
-        # already shows that kind, so it is reused; a new tail is acquired.
-        old = active_win
-        if queue_wins[0] is not None:
-            active_win = queue_wins[0]
-            queue_wins = queue_wins[1:] + [pool.acquire()]
-        else:
-            active_win = pool.acquire()
-        hide_later = old
 
     def handle_resize():
         nonlocal calib, board_rows, board_top, resize_blocked
@@ -364,6 +296,7 @@ def main():
             else:
                 resize_blocked = True
                 return
+        hide_all_windows()  # keep the piece window off the markers
         board_rows = len(game.board)
         board_top = rows2 - board_rows
         new_calib = gc.auto_calibrate(conout, term_hwnd, board_top, board_rows,
@@ -374,6 +307,29 @@ def main():
         calib = new_calib
         gc.save_calib(calib)
         log(f"recalibrated: bw={calib.bw:g} bh={calib.bh:g} raw={gc.fmt_raw(calib.raw)}")
+
+    snd = sound.Sound()
+    mouse = coninput.ConsoleInput()
+    _IO.extend((snd, mouse))
+    repeat_at = {}        # action -> time of its next auto-repeat
+    pointer = None        # board cell (col, row) under the mouse
+    wheel_rot = None      # rotation picked with the wheel, until moved
+    ignore_click_until = 0.0
+
+    def move(dx):
+        if game.move(dx):
+            snd.play("move")
+            return True
+        return False
+
+    def rotate(cw):
+        game.aim = None
+        if game.rotate(cw):
+            snd.play("rotate")
+
+    def hold():
+        if game.hold():
+            snd.play("hold")
 
     setup_windows()
 
@@ -402,7 +358,9 @@ def main():
                 else:
                     if focus_lost:
                         focus_lost = False
-                        show_all_windows()
+                        # the click that focused us must not drop a piece
+                        ignore_click_until = now + 0.25
+                        place_active()
                         if auto_paused:
                             auto_paused = False
                             paused = False
@@ -411,7 +369,25 @@ def main():
                 last_z = now
                 reassert_all()
 
-            if poll("quit"):
+            def pressed(action):
+                # keys are global: ignore them unless the terminal is focused
+                hit = poll(action)
+                return hit and fg == term_hwnd
+
+            def repeating(action, interval, delay):
+                """True on press, then repeatedly while the key is held."""
+                if pressed(action):
+                    repeat_at[action] = now + delay
+                    return True
+                if fg == term_hwnd and _last.get(action) \
+                        and now >= repeat_at.get(action, now + 1):
+                    repeat_at[action] = now + interval
+                    return True
+                return False
+
+            events = mouse.poll()  # always drain, even while paused
+
+            if pressed("quit"):
                 break
 
             sig_now = gc.signature(term_hwnd, conout)
@@ -420,39 +396,87 @@ def main():
                 handle_resize()
 
             if resize_blocked:
+                snd.music(False)
+                mouse.poll()
                 rend.draw(game.snapshot(), "TERMINAL TOO SMALL - enlarge terminal",
                           tw.console_view(conout)[1])
                 time.sleep(0.05)
                 continue
 
-            if poll("restart"):
+            if pressed("restart"):
                 game = core.Game(spawn_above=spawn_above, rows=len(game.board))
                 paused = False
                 auto_paused = False
+                acc = 0.0
+                pointer = wheel_rot = None
                 setup_windows()
 
-            if poll("pause"):
+            if pressed("pause"):
                 paused = not paused
+                snd.play("pause")
+            if pressed("mute"):
+                snd.toggle_mute()
 
             locked = False
             if not game.game_over and not paused:
-                game.advance_queue(dt, fall_speed)
+                lines, level = game.lines, game.level
                 if fg == term_hwnd:
-                    if poll("left"):
-                        game.move(-1)
-                    if poll("right"):
-                        game.move(1)
-                    if poll("down"):
-                        if game.tick() == "locked":
-                            locked = True
-                    if poll("rot"):
-                        game.rotate()
-                    if poll("hard"):
-                        if game.piece is not None:
+                    keys = []
+                    if repeating("left", ARR, DAS):
+                        keys.append("left")
+                        move(-1)
+                    if repeating("right", ARR, DAS):
+                        keys.append("right")
+                        move(1)
+                    if repeating("down", SOFT_ARR, SOFT_ARR):
+                        keys.append("down")
+                        game.soft_drop()
+                    if pressed("cw"):
+                        keys.append("cw")
+                        rotate(True)
+                    if pressed("ccw"):
+                        keys.append("ccw")
+                        rotate(False)
+                    if keys:  # keyboard takes over until the mouse moves
+                        pointer = wheel_rot = None
+                    drop = pressed("hard")
+                    if pressed("hold"):
+                        hold()
+                    click = False
+                    for kind, a, b in events:
+                        if kind == "wheel":
+                            rotate(a < 0)  # wheel down = clockwise
+                            if pointer is not None and game.piece is not None:
+                                wheel_rot = game.piece.rot
+                            continue
+                        cell = (a // 2, b - board_top)
+                        on_board = 0 <= a < 2 * core.BOARD_W and cell[1] >= 0
+                        if kind == "move" and on_board:
+                            if cell != pointer:
+                                pointer, wheel_rot = cell, None
+                        elif now >= ignore_click_until:
+                            if kind == "left":
+                                click = True
+                                if on_board:
+                                    pointer = cell
+                            elif kind == "right":
+                                hold()
+                                wheel_rot = None
+                    before = game.piece and game.piece.rot
+                    if pointer is not None:
+                        game.aim_at(*pointer, rot=wheel_rot)
+                    else:
+                        game.aim = None
+                    if game.piece is not None and game.piece.rot != before:
+                        snd.play("rotate")
+                    if (drop or click) and game.piece is not None:
+                        if game.aim is not None:
+                            game.drop_to_aim()
+                        else:
                             game.hard_drop()
-                            locked = True
-                    if poll("hold"):
-                        do_hold()
+                        wheel_rot = None
+                        snd.play("drop")
+                        locked = True
 
                 if not locked and game.piece is not None:
                     p = game.piece
@@ -463,9 +487,18 @@ def main():
                         acc -= interval
                         if game.tick() == "locked":
                             locked = True
+                            snd.play("lock")
                             break
 
             if locked:
+                acc = 0.0  # the new piece starts with a fresh gravity timer
+                wheel_rot = None
+                if game.game_over:
+                    snd.play("over")
+                elif game.level > level:
+                    snd.play("level")
+                elif game.lines > lines:
+                    snd.play("tetris" if game.lines - lines == 4 else "clear")
                 lock_event()
 
             if game.game_over:
@@ -475,8 +508,9 @@ def main():
             else:
                 status = ""
 
-            place_active()
-            refresh_queue()
+            snd.music(not paused and not game.game_over)
+            if not focus_lost:  # otherwise hidden windows get re-shown
+                place_active()
             rend.draw(game.snapshot(), status, tw.console_view(conout)[1])
 
             # hide the previous active window AFTER the locked cells are flushed

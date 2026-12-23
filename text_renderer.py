@@ -33,8 +33,10 @@ class TextRenderer:
         board_lines = [DIM + "+" + "-" * (2 * BOARD_W) + "+" + RESET]
         for y in range(BOARD_H):
             cells = "".join(
-                (FG[c] + "\u2588\u2588" + RESET) if c else "  "
-                for c in grid[y]
+                (FG[c] + "\u2588\u2588" + RESET) if c
+                else (FG[snap.piece_kind] + "[]" + RESET)
+                if (x, y) in snap.ghost_cells else "  "
+                for x, c in enumerate(grid[y])
             )
             board_lines.append(DIM + "|" + RESET + cells + DIM + "|" + RESET)
         board_lines.append(DIM + "+" + "-" * (2 * BOARD_W) + "+" + RESET)
@@ -50,7 +52,7 @@ class TextRenderer:
 
     def _panel(self, snap, paused=False):
         lines = ["NEXT", ""]
-        cells = SHAPES[snap.next_kind]
+        cells = SHAPES[snap.next_kinds[0]]
         xs = [x for x, _ in cells]
         ys = [y for _, y in cells]
         minx, miny = min(xs), min(ys)
@@ -60,7 +62,7 @@ class TextRenderer:
             row = "  "
             for xx in range(w):
                 filled = any(x - minx == xx and y - miny == yy for x, y in cells)
-                row += (FG[snap.next_kind] + "\u2588\u2588" + RESET) if filled else "  "
+                row += (FG[snap.next_kinds[0]] + "\u2588\u2588" + RESET) if filled else "  "
             lines.append(row)
         lines += [
             "",
@@ -72,6 +74,8 @@ class TextRenderer:
             "down  soft drop",
             "up/x  rotate",
             "space hard drop",
+            "c     hold",
+            f"HOLD  {snap.hold_kind or '-'}",
             "p pause  q quit",
         ]
         if snap.game_over:

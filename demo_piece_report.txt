@@ -1,4 +1,0 @@
-ROLE=piece
-CELL=8x16
-RECT=(320, 120, 401, 184)
-READY

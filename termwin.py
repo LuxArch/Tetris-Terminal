@@ -29,6 +29,7 @@ DIB_RGB_COLORS = 0
 
 # ---- console window styles / window-pos flags --------------------------
 SW_HIDE = 0
+SW_SHOWNOACTIVATE = 4
 SW_SHOW = 5
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
@@ -83,6 +84,29 @@ class BITMAPINFOHEADER(ctypes.Structure):
                 ("biClrImportant", wt.DWORD)]
 
 
+class STARTUPINFOW(ctypes.Structure):
+    _fields_ = [("cb", wt.DWORD),
+                ("lpReserved", wt.LPWSTR),
+                ("lpDesktop", wt.LPWSTR),
+                ("lpTitle", wt.LPWSTR),
+                ("dwX", wt.DWORD), ("dwY", wt.DWORD),
+                ("dwXSize", wt.DWORD), ("dwYSize", wt.DWORD),
+                ("dwXCountChars", wt.DWORD), ("dwYCountChars", wt.DWORD),
+                ("dwFillAttribute", wt.DWORD),
+                ("dwFlags", wt.DWORD),
+                ("wShowWindow", wt.WORD),
+                ("cbReserved2", wt.WORD),
+                ("lpReserved2", ctypes.c_void_p),
+                ("hStdInput", wt.HANDLE),
+                ("hStdOutput", wt.HANDLE),
+                ("hStdError", wt.HANDLE)]
+
+
+class PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [("hProcess", wt.HANDLE), ("hThread", wt.HANDLE),
+                ("dwProcessId", wt.DWORD), ("dwThreadId", wt.DWORD)]
+
+
 # ---- prototypes --------------------------------------------------------
 k32.GetConsoleWindow.restype = wt.HWND
 u32.GetAncestor.argtypes = [wt.HWND, wt.UINT]
@@ -103,6 +127,8 @@ u32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int,
 u32.SetWindowPos.restype = wt.BOOL
 u32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
 u32.ShowWindow.restype = wt.BOOL
+u32.IsWindowVisible.argtypes = [wt.HWND]
+u32.IsWindowVisible.restype = wt.BOOL
 u32.ShowScrollBar.argtypes = [wt.HWND, ctypes.c_int, wt.BOOL]
 u32.ShowScrollBar.restype = wt.BOOL
 u32.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
@@ -174,6 +200,18 @@ k32.SetConsoleCursorInfo.argtypes = [wt.HANDLE,
 k32.SetConsoleCursorInfo.restype = wt.BOOL
 k32.SetConsoleTitleW.argtypes = [wt.LPCWSTR]
 k32.SetConsoleTitleW.restype = wt.BOOL
+k32.CreateProcessW.restype = wt.BOOL
+k32.CreateProcessW.argtypes = [wt.LPCWSTR, wt.LPCWSTR, ctypes.c_void_p,
+                              ctypes.c_void_p, wt.BOOL, wt.DWORD,
+                              ctypes.c_void_p, wt.LPCWSTR,
+                              ctypes.POINTER(STARTUPINFOW),
+                              ctypes.POINTER(PROCESS_INFORMATION)]
+k32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+k32.WaitForSingleObject.restype = wt.DWORD
+k32.TerminateProcess.argtypes = [wt.HANDLE, wt.UINT]
+k32.TerminateProcess.restype = wt.BOOL
+k32.CloseHandle.argtypes = [wt.HANDLE]
+k32.CloseHandle.restype = wt.BOOL
 
 
 # ---- helpers -----------------------------------------------------------
